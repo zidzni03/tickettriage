@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="TicketTriage admin review dashboard.">
+  <title>TicketTriage · Admin review</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body class="admin-page">
+  <header class="topbar">
+    <div class="shell nav-shell">
+      <a class="brand" href="/index.html" aria-label="TicketTriage home"><span class="brand-mark">TT</span><span>Ticket<span class="brand-accent">Triage</span></span></a>
+      <nav class="nav" aria-label="Primary navigation"><a class="nav-link" href="/index.html">Submit ticket</a><a class="nav-link active" href="/admin.html">Admin review</a></nav>
+    </div>
+  </header>
+
+  <main class="shell admin-main">
+    <section class="admin-heading">
+      <div><span class="section-kicker">OPERATIONS CENTER</span><h1>Ticket review</h1><p>Monitor incoming requests, inspect classification evidence, and move tickets through the workflow.</p></div>
+      <button id="refresh" class="btn secondary refresh-btn" type="button"><span>↻</span> Refresh</button>
+    </section>
+
+    <div id="banner" aria-live="polite"></div>
+    <section class="stats" id="stats" aria-label="System statistics"></section>
+
+    <section class="panel admin-toolbar">
+      <div class="toolbar-top"><div><strong>Find tickets</strong><span>Filter the current ticket set</span></div><button id="clear" class="text-btn" type="button">Reset filters</button></div>
+      <div class="filters">
+        <div class="field compact"><label for="f-category">Category</label><select id="f-category"><option value="">All categories</option></select></div>
+        <div class="field compact"><label for="f-status">Status</label><select id="f-status"><option value="">All statuses</option></select></div>
+        <div class="field compact"><label for="f-email">Requester email</label><input id="f-email" placeholder="contains…"></div>
+        <div class="field compact"><label for="f-q">Search</label><input id="f-q" placeholder="Wi-Fi, payment, library…"></div>
+        <button id="apply" class="btn primary filter-btn" type="button">Apply filters</button>
+      </div>
+      <div class="admin-auth"><label for="admin-key">Admin key</label><input id="admin-key" type="password" placeholder="Required when ADMIN_API_KEY is enabled"><span>Kept only in this browser tab.</span></div>
+    </section>
+
+    <section class="panel table-panel">
+      <div class="table-head"><div><strong>Tickets</strong><span id="result-count">Loading…</span></div><div class="legend"><span><i class="legend-dot dot-new"></i> New</span><span><i class="legend-dot dot-work"></i> Active</span><span><i class="legend-dot dot-done"></i> Resolved</span></div></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Ticket</th><th>Requester</th><th>Category</th><th>Priority</th><th>Status</th><th>Classification</th><th>Actions</th></tr></thead>
+          <tbody id="rows"><tr><td colspan="7" class="empty-state">Loading tickets…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="drawer" class="drawer" aria-hidden="true">
+    <div class="drawer-backdrop" data-close-drawer></div>
+    <aside class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <button class="drawer-close" type="button" data-close-drawer aria-label="Close details">×</button>
+      <div id="drawer-content"></div>
+    </aside>
+  </div>
+
+  <footer class="footer"><div class="shell footer-inner"><span>TicketTriage Admin</span><span>Review, classify and resolve support requests</span><a href="/index.html">← Back to submit</a></div></footer>
+  <script type="module" src="/js/admin.js"></script>
+</body>
+</html>

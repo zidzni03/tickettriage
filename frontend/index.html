@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="TicketTriage — an AI-assisted university support ticket portal.">
+  <title>TicketTriage · Support portal</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell nav-shell">
+      <a class="brand" href="/index.html" aria-label="TicketTriage home">
+        <span class="brand-mark" aria-hidden="true">TT</span>
+        <span>Ticket<span class="brand-accent">Triage</span></span>
+      </a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a class="nav-link active" href="/index.html">Submit ticket</a>
+        <a class="nav-link" href="/admin.html">Admin review</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero shell">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="status-dot"></span> AI-assisted support desk</div>
+        <h1>Get the right support team,<br><span class="gradient-text">without the guesswork.</span></h1>
+        <p class="hero-lede">Describe your issue in plain language. TicketTriage analyses the request and suggests the most relevant support category automatically.</p>
+        <div class="hero-points" aria-label="Key benefits">
+          <span>✓ Automatic categorisation</span>
+          <span>✓ Clear ticket reference</span>
+          <span>✓ Human review when needed</span>
+        </div>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="orb orb-one"></div><div class="orb orb-two"></div>
+        <div class="ai-card">
+          <div class="ai-card-top"><span class="ai-icon">AI</span><span class="mini-badge">READY</span></div>
+          <div class="ai-line wide"></div><div class="ai-line"></div>
+          <div class="ai-match"><span>IT Support</span><strong>94%</strong></div>
+          <div class="ai-bar"><span style="width:94%"></span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="shell workspace" id="submit">
+      <div class="section-heading">
+        <div>
+          <span class="section-kicker">NEW REQUEST</span>
+          <h2>Submit a support ticket</h2>
+          <p>Required fields are marked with <span aria-hidden="true">*</span>. Category can be left to the AI.</p>
+        </div>
+        <div class="secure-note"><span class="lock-icon">⌁</span> Your details are sent securely to the API</div>
+      </div>
+
+      <div id="banner" aria-live="polite"></div>
+
+      <div class="form-layout">
+        <form id="ticket-form" class="panel form-panel" novalidate>
+          <div class="form-section">
+            <div class="form-section-title"><span>01</span><div><strong>Your details</strong><small>How can we contact you?</small></div></div>
+            <div class="grid-2">
+              <div class="field" data-field="name">
+                <label for="name">Full name <span>*</span></label>
+                <input id="name" name="name" autocomplete="name" maxlength="100" placeholder="e.g. Aiman Rahman" required>
+                <div class="err" role="alert"></div>
+              </div>
+              <div class="field" data-field="email">
+                <label for="email">Email address <span>*</span></label>
+                <input id="email" name="email" type="email" autocomplete="email" maxlength="200" placeholder="you@university.edu" required>
+                <div class="err" role="alert"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-section">
+            <div class="form-section-title"><span>02</span><div><strong>Tell us about the issue</strong><small>Useful detail helps classification.</small></div></div>
+            <div class="field" data-field="title">
+              <label for="title">Short title <span>*</span></label>
+              <input id="title" name="title" maxlength="150" placeholder="Cannot access campus Wi-Fi" required>
+              <div class="err" role="alert"></div>
+            </div>
+            <div class="field" data-field="description">
+              <div class="label-row"><label for="description">Description <span>*</span></label><span id="description-count" class="counter">0 / 4000</span></div>
+              <textarea id="description" name="description" maxlength="4000" placeholder="Explain what happened, where it happened, and anything you have already tried..." required></textarea>
+              <div class="err" role="alert"></div>
+            </div>
+          </div>
+
+          <div class="form-section last">
+            <div class="form-section-title"><span>03</span><div><strong>Triage preferences</strong><small>Optional — the system can decide the category.</small></div></div>
+            <div class="grid-2">
+              <div class="field" data-field="priority">
+                <label for="priority">Priority</label>
+                <select id="priority" name="priority">
+                  <option value="Low">Low</option><option value="Medium" selected>Medium</option><option value="High">High</option>
+                </select>
+                <div class="helper">Choose High only when the issue needs urgent attention.</div>
+                <div class="err" role="alert"></div>
+              </div>
+              <div class="field" data-field="category">
+                <label for="category">Category <span class="optional">OPTIONAL</span></label>
+                <select id="category" name="category"><option value="">✨ Let AI suggest a category</option></select>
+                <div class="helper">Leave this blank for automatic classification.</div>
+                <div class="err" role="alert"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button id="submit-btn" class="btn primary" type="submit"><span>Submit ticket</span><span class="btn-arrow">→</span></button>
+            <button id="reset-btn" class="btn secondary" type="button">Clear form</button>
+          </div>
+        </form>
+
+        <aside class="side-stack">
+          <div class="panel smart-panel">
+            <div class="panel-icon">✦</div>
+            <div>
+              <span class="section-kicker">SMART CLASSIFICATION</span>
+              <h3>What happens next?</h3>
+              <p>Your title and description are analysed against the support categories. If AI services are unavailable, the app safely falls back to local keyword rules.</p>
+            </div>
+            <div class="flow-list">
+              <div><b>1</b><span>Read your request</span></div>
+              <div><b>2</b><span>Suggest a category</span></div>
+              <div><b>3</b><span>Record confidence & evidence</span></div>
+            </div>
+          </div>
+
+          <div class="panel track-panel">
+            <div class="section-kicker">ALREADY SUBMITTED?</div>
+            <h3>Track a ticket</h3>
+            <p>Enter your ticket reference to view its latest status.</p>
+            <div class="track-row">
+              <input id="track-id" type="text" class="mono" placeholder="Ticket reference" aria-label="Ticket reference">
+              <button id="track-btn" class="btn secondary" type="button">Track</button>
+            </div>
+            <div id="track-result" aria-live="polite"></div>
+          </div>
+
+          <div class="category-strip">
+            <span>Supported categories</span>
+            <div id="category-chips" class="chip-list"><span class="chip">Loading…</span></div>
+          </div>
+        </aside>
+      </div>
+
+      <div id="result" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="shell footer-inner"><span>TicketTriage</span><span>AI-200 Capstone · Azure free-tier reference build</span><a href="/admin.html">Admin review →</a></div>
+  </footer>
+
+  <script type="module" src="/js/submit.js"></script>
+</body>
+</html>
