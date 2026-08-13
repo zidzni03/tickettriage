@@ -39,7 +39,7 @@ def error_response(message: str, status_code: int = 400,
 def read_json(req: func.HttpRequest, settings=None, max_bytes: Optional[int] = None) -> Dict[str, Any]:
     """Parse a JSON body, enforcing a size cap and raising ValueError on bad input."""
     cap = max_bytes if max_bytes is not None else (getattr(settings, "max_body_bytes", 65536) if settings else 65536)
-    raw = req.get_body()
+    raw = req.get_body() or b""
     if len(raw) > cap:
         raise ValueError(f"Request body too large (max {cap} bytes).")
     try:
@@ -51,35 +51,46 @@ def read_json(req: func.HttpRequest, settings=None, max_bytes: Optional[int] = N
     return body
 
 
+def _admin_key_valid(req: func.HttpRequest, expected: str) -> bool:
+    """Constant-time comparison of the x-admin-key header against the setting."""
+    supplied = (req.headers.get("x-admin-key") or "").encode("utf-8")
+    return hmac.compare_digest(supplied, expected.encode("utf-8"))
+
+
+def request_is_authenticated(req: func.HttpRequest, settings) -> bool:
+    """True when the request carries SWA auth or a valid dev admin key."""
+    if req.headers.get("x-ms-client-principal"):
+        return True
+    if settings.admin_api_key:
+        return _admin_key_valid(req, settings.admin_api_key)
+    return False
+
+
 def require_admin(req: func.HttpRequest, settings) -> Optional[func.HttpResponse]:
     """
     Guard admin-only endpoints (fail closed).
 
     Layers, in order of preference:
+
       1. Azure Static Web Apps built-in auth. When a user signs in, SWA injects
-         an `x-ms-client-principal` header. Locking /api/tickets/* behind
-         `allowedRoles` in staticwebapp.config.json is the production answer.
+         an `x-ms-client-principal` header and enforces `allowedRoles` at the
+         edge, so its presence is trusted as authenticated access.
       2. A shared secret in the ADMIN_API_KEY app setting, sent as `x-admin-key`.
          Kept as a dev fallback; the comparison uses a constant-time hmac.
-
-    If neither is configured, the endpoint is REJECTED (401) unless
-    allow_anonymous_admin is explicitly enabled for a local demo.
+      3. Fail closed: with neither layer available the request is REJECTED (401)
+         unless allow_anonymous_admin is explicitly enabled for a local demo.
     """
+    if req.headers.get("x-ms-client-principal"):
+        return None
+
     if settings.admin_api_key:
-        supplied = req.headers.get("x-admin-key", "")
-        expected = settings.admin_api_key.encode()
-        given = supplied.encode()
-        if not hmac.compare_digest(given, expected):
+        if not _admin_key_valid(req, settings.admin_api_key):
             return error_response("Admin key missing or incorrect.", 401)
         return None
 
     if not settings.allow_anonymous_admin:
-        principal = req.headers.get("x-ms-client-principal")
-        if not principal:
-            return error_response("Sign-in required for admin actions.", 401)
-        return None
+        return error_response("Sign-in required for admin actions.", 401)
 
-    # Explicitly opted into anonymous admin for local demos.
     return None
 
 
@@ -106,6 +117,11 @@ class RateLimiter:
             hits.append(now)
             self._hits[key] = hits
             return True
+
+    def reset(self) -> None:
+        """Clear all counters (used by tests)."""
+        with self._lock:
+            self._hits.clear()
 
 
 _limiter: Optional[RateLimiter] = None
@@ -139,7 +155,6 @@ def check_rate_limit(req: func.HttpRequest, settings) -> Optional[func.HttpRespo
 
 
 def honeypot_triggered(body: Dict[str, Any], settings) -> bool:
-    """Honeypot: if a hidden field that real users never fill is present, reject."""
+    """Honeypot: a hidden field that real users never fill marks an automated submit."""
     field = getattr(settings, "honeypot_field", "website") or "website"
-    value = body.get(field)
-    return bool(value)
+    return bool(body.get(field))

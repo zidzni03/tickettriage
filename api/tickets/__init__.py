@@ -1,5 +1,5 @@
 """
-GET  /api/tickets   list tickets, with optional filters (PII-redacted)
+GET  /api/tickets   list tickets, with optional filters (PII-redacted for anonymous)
 POST /api/tickets   submit a new ticket (classified on the way in)
 """
 
@@ -15,6 +15,7 @@ from shared.http import (
     honeypot_triggered,
     json_response,
     read_json,
+    request_is_authenticated,
 )
 from shared.models import build_ticket, redacted_view, validate_new_ticket
 from shared.repository import get_repository
@@ -27,8 +28,12 @@ def main(req: func.HttpRequest) -> func.HttpResponse:
     repo = get_repository(settings)
 
     if req.method == "GET":
-        # Auth-gated at the SWA edge (staticwebapp.config.json). Defence in
-        # depth: cap query lengths and return a PII-redacted list regardless.
+        # Read access is auth-gated at the SWA edge (staticwebapp.config.json).
+        # Defence in depth: cap query substring lengths, drop the email
+        # enumeration filter for anonymous callers, and redact PII from any
+        # list that reaches an anonymous caller.
+        authenticated = request_is_authenticated(req, settings)
+
         def cap(v: str) -> str:
             return v[: settings.max_query_len]
 
@@ -38,16 +43,18 @@ def main(req: func.HttpRequest) -> func.HttpResponse:
             return error_response("limit must be a whole number.", 400)
         limit = max(1, min(limit, settings.max_page_size))
 
+        email = cap(req.params.get("email", "").strip()) if authenticated else ""
+
         items = repo.list(
             category=cap(req.params.get("category", "").strip()),
             status=cap(req.params.get("status", "").strip()),
+            email=email,
             search=cap(req.params.get("q", "").strip()),
             limit=limit,
         )
-        # Anonymous list view: strip email / description / name. The email
-        # enumeration filter is dropped for public callers.
-        redacted = [redacted_view(t) for t in items]
-        return json_response({"count": len(redacted), "items": redacted})
+        if not authenticated:
+            items = [redacted_view(t) for t in items]
+        return json_response({"count": len(items), "items": items})
 
     # ---- POST -------------------------------------------------------
     throttled = check_rate_limit(req, settings)
@@ -60,9 +67,9 @@ def main(req: func.HttpRequest) -> func.HttpResponse:
         return error_response(str(exc), 400)
 
     if honeypot_triggered(body, settings):
-        # Pretend success to the bot, persist nothing. The honeypot field is a
-        # hidden field real users never fill, so only automated submissions trip it.
-        return json_response({"ok": True, "id": "honeypot"}, 201)
+        # The honeypot field is a hidden field real users never fill, so only
+        # automated submissions trip it. Reject without touching the store.
+        return error_response("Invalid request.", 400)
 
     cleaned, errors = validate_new_ticket(body)
     if errors:

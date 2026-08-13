@@ -295,12 +295,36 @@ def test_list_drops_the_email_filter_oracle():
     # No email-based filtering is applied; the full list comes back redacted.
     assert payload["count"] == 1
 
+def test_list_shows_pii_to_authenticated_admin(monkeypatch):
+    """Authenticated (admin) callers keep name/email/description in the list."""
+    import tickets
+    create(dict(VALID, title="Wi-Fi", description="PII description here"))
+    payload = body_of(tickets.main(
+        request("GET", "/api/tickets", headers=with_admin(monkeypatch))))
+    assert payload["count"] == 1
+    item = payload["items"][0]
+    assert item["email"] == "aiman@example.com"
+    assert item["name"] == "Aiman Rahman"
+    assert "description" in item
+
+
+def test_list_honours_email_filter_for_authenticated_admin(monkeypatch):
+    """The email filter is admin-only: it works for authenticated callers."""
+    import tickets
+    create(dict(VALID, email="one@example.com"))
+    create(dict(VALID, email="two@example.com"))
+    payload = body_of(tickets.main(request(
+        "GET", "/api/tickets", params={"email": "one@example.com"},
+        headers=with_admin(monkeypatch))))
+    assert payload["count"] == 1
+    assert payload["items"][0]["email"] == "one@example.com"
+
 
 def test_post_is_rate_limited_per_ip():
     import tickets
     from shared.http import get_rate_limiter
     # Reset the limiter so this test is deterministic.
-    get_rate_limiter()._hits.clear()
+    get_rate_limiter().reset()
     # Default limit is 20/60s; hammer past it.
     statuses = []
     for _ in range(25):
@@ -315,7 +339,7 @@ def test_post_rejects_a_honeypot_field():
     body = dict(VALID)
     body["website"] = "http://spam.example"  # hidden honeypot field
     response = tickets.main(request("POST", "/api/tickets", body=body))
-    assert response.status_code == 201  # pretend success
+    assert response.status_code == 400
     # Nothing persisted.
     assert body_of(tickets.main(request("GET", "/api/tickets")))["count"] == 0
 

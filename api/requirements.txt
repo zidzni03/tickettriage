@@ -1,5 +1,7 @@
 # Azure Functions Python worker. Always required.
-azure-functions==2.2.0
+# Pin 1.25.0 (not 2.x): the 2.x line requires Python >=3.13, but the SWA
+# platform for this app is python:3.11.
+azure-functions==1.25.0
 
 # Cosmos DB for NoSQL data plane SDK.
 azure-cosmos==4.16.3
