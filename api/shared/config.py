@@ -47,10 +47,20 @@ class Settings:
         default_factory=lambda: float(_clean(os.environ.get("LANGUAGE_TIMEOUT_SECONDS")) or "6")
     )
     admin_api_key: str = field(default_factory=lambda: _clean(os.environ.get("ADMIN_API_KEY")))
+    # Fail closed by default: admin endpoints require either a configured
+    # ADMIN_API_KEY or an authenticated SWA principal. Anonymous admin is opt-in
+    # for local demos only (Council verdict H2).
     allow_anonymous_admin: bool = field(
-        default_factory=lambda: _bool(os.environ.get("ALLOW_ANONYMOUS_ADMIN"), default=True)
+        default_factory=lambda: _bool(os.environ.get("ALLOW_ANONYMOUS_ADMIN"), default=False)
     )
     max_page_size: int = field(default_factory=lambda: int(_clean(os.environ.get("MAX_PAGE_SIZE")) or "100"))
+    # ---- Rate limiting (free-tier in-app throttle, single instance) ------
+    max_body_bytes: int = field(default_factory=lambda: int(_clean(os.environ.get("MAX_BODY_BYTES")) or "65536"))
+    rate_limit_per_ip: int = field(default_factory=lambda: int(_clean(os.environ.get("RATE_LIMIT_PER_IP")) or "20"))
+    rate_limit_window_seconds: int = field(default_factory=lambda: int(_clean(os.environ.get("RATE_LIMIT_WINDOW_SECONDS")) or "60"))
+    # Honeypot: a field attackers tend to fill; its presence rejects the request.
+    honeypot_field: str = field(default_factory=lambda: _clean(os.environ.get("HONEYPOT_FIELD")) or "website")
+    max_query_len: int = field(default_factory=lambda: int(_clean(os.environ.get("MAX_QUERY_LEN")) or "100"))
 
     # ---- Derived -------------------------------------------------------
     @property

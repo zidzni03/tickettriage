@@ -175,3 +175,12 @@ def apply_status_update(ticket: Dict[str, Any], update: Dict[str, Any], actor: s
 def public_view(ticket: Dict[str, Any]) -> Dict[str, Any]:
     """Strip Cosmos DB system fields (_rid, _etag, _ts ...) before returning."""
     return {k: v for k, v in ticket.items() if not k.startswith("_")}
+
+
+# Fields that identify a person. Never returned to anonymous callers.
+_PII_FIELDS = ("email", "description", "name")
+
+
+def redacted_view(ticket: Dict[str, Any]) -> Dict[str, Any]:
+    """A public_view that additionally strips PII for anonymous list/read access."""
+    return {k: v for k, v in public_view(ticket).items() if k not in _PII_FIELDS}

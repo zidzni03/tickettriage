@@ -1,0 +1,29 @@
+## Question
+For a free-tier Azure capstone (TicketTriage), what's the correct remediation priority and approach — fix now or document/scope-limit?
+
+## Final call
+Adjudicating a 3–2 split (B/C/E: proceed; A/D: document-first), the right call is a **bounded proceed**: close the three cheap, real, free-tier-viable defects — anonymous PII read (H1), credential-free admin (H2), and CI not deploying the API (H6) — plus the app-level write throttle, then document everything identity/GDPR/infra-heavy as accepted risk. Do NOT build the auth stack, managed-identity rehost, Key Vault, or WAF. A and D's "it's theatre" caution is right about the hardening, wrong about H1/H2/H6 — those break the demo and are one-liners, so fixing them costs less than documenting them.
+
+## Recommended fix order
+1. H2 — flip `ALLOW_ANONYMOUS_ADMIN` to False + fail-closed key check (compare_digest). One line, closes the real hole in any context.
+2. H1 — gate `GET /api/tickets*` + `/{id}` behind SWA `allowedRoles`/require_login; strip email from anonymous list; drop the enumeration oracle.
+3. H6 — fix `api_location` in the workflow so the API actually deploys (H1/H2 are dead code until this lands).
+4. H5-lite — in-memory per-IP fixed-window POST throttle + body-size/page cap + honeypot; short-circuit the AI call when throttled (free-tier cost-drain defense).
+5. One-liners — stop echoing exceptions in 500 bodies, trim /health detail, disable PUT if unused, cap query substrings.
+6. Document residual risk in README: repo private, offline/fake-data demo, honest "why free-tier blocks X" for MI/KeyVault/private-endpoints/WAF. Note deferred items as a migration ADR.
+
+## What NOT to do
+- Do NOT build SWA auth/roles/managed identity expecting it to reach Functions — SWA Free exposes no usable MI; it's dead on arrival without a paid rehost.
+- Do NOT add private endpoints / network isolation — unavailable on Cosmos free tier.
+- Do NOT buy Front Door / WAF for rate limiting — use the in-app throttle.
+- Do NOT chase Key Vault + azure-identity + GDPR erasure/audit-identity now; a no-user capstone doesn't justify the plumbing, and it reads worse half-built than honestly deferred.
+- Do NOT leave primary account keys in plaintext settings as the *permanent* posture — note it, don't bank on it.
+
+## Next step
+Open the codebase and apply the single atomic commit: flip `ALLOW_ANONYMOUS_ADMIN` to False, gate `/api/tickets*` reads behind SWA auth, and fix `api_location` in the deploy workflow — one "close the access-control and CI gaps" change.
+
+POSITION: Close H1/H2/H6 plus a write throttle as code now; defer all managed-identity/KeyVault/GDPR/WAF as documented risk for a no-user capstone.
+ORDER: (1) H2 admin fail-closed, (2) H1 auth-gate PII reads, (3) H6 fix api_location deploy, (4) H5 per-IP throttle+body cap+honeypot, (5) response one-liners, (6) document residual risk + migration ADR.
+PROCEED: Yes — but only the six cheap free-tier fixes, not the auth-heavy/identity/rehost plan A and D correctly flagged as theatre.
+
+session_id: 20260813_223320_e4b804

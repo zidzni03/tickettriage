@@ -1,0 +1,47 @@
+Findings (severity | issue | evidence | fix)
+
+1. CRITICAL | Entire API is unauthenticated — SWA auth explicitly disabled for /api/*. Every function is authLevel:"anonymous" and the config route /api/* is pinned to allowedRoles:["anonymous"], so GET list/read, POST create, and admin PATCH all run with zero auth. | api/tickets/function.json:4; api/ticket_item/function.json:4; frontend/staticwebapp.config.json:5 | Remove the `/api/*` anonymous override (let SWA enforce roles) and set authLevel to "function" or gate per-route.
+
+2. CRITICAL | Admin writes are open by default config. require_admin returns None (allow) when ADMIN_API_KEY is unset AND allow_anonymous_admin defaults to True — so PATCH/PUT /api/tickets/{id} lets any anonymous caller change any ticket's status/category with no secret. | api/shared/http.py:63-74; api/shared/config.py:51 | Default allow_anonymous_admin to False; fail closed (deny when no key configured) instead of fail open.
+
+3. CRITICAL | Unauthenticated full PII disclosure on GET /api/tickets. Returns every ticket's name + email + full description with no auth and an optional `email=<prefix>` substring filter that lets an attacker harvest any victim's tickets. | api/tickets/__init__.py:30-37; api/shared/repository.py:172-173 | Require auth (SWA role) on GET /tickets; remove/replace the email query filter with authenticated, authorized access.
+
+4. HIGH | GET /api/tickets/{id} exposes requester PII to anyone. public_view only strips Cosmos `_` system fields — name, email, description, statusHistory all returned anonymously; ticket IDs are leaked in bulk by finding #3 so enumeration is trivial. | api/ticket_item/__init__.py:30-31; api/shared/models.py:175-177 | Redact email/description behind auth; return a public summary only.
+
+5. HIGH | Info disclosure via /api/health. Anonymous endpoint reveals live storage backend, classifier chain, whether Azure AI Language + custom model are configured, ticket-count stats, and an explicit "Admin endpoints are unauthenticated" warning — a reconnaissance goldmine. | api/health/__init__.py:34-42; api/health/function.json:4 | Restrict to authorized ops / require auth; drop internal config detail from public body.
+
+6. HIGH | No rate limiting, CAPTCHA, or body-size cap on anonymous POST /api/tickets. Each submission triggers a paid Azure AI Language call (F0 ≈5k records/mo) and a Cosmos write — an attacker can exhaust the Language F0 quota and the free-tier Cosmos RU budget (DoS / cost abuse). | api/tickets/__init__.py:49-53; api/shared/config.py:46-53 | Add rate limiting (per-IP), request-throttling, and a max-payload guard before classify/persist.
+
+7. MEDIUM | Weak admin auth model — single shared static secret transmitted in a custom x-admin-key header. No per-user identity, no SWA principal check when the key is set, no rate limit on the header, so it's brute-forceable and non-revocable per user. | api/shared/http.py:63-67; frontend/js/api.js:9 | Replace with SWA built-in auth (x-ms-client-principal + allowedRoles), or per-admin credentials + lockout.
+
+8. MEDIUM | Admin UI (/admin.html) is publicly reachable with no route protection — only the (optional, default-off) shared key gates the console, so a missing ADMIN_API_KEY leaves the full admin panel exposed. | frontend/staticwebapp.config.json:4; frontend/js/admin.js:98 | Protect /admin route in staticwebapp.config.json with allowedRoles and enforce SWA sign-in.
+
+9. MEDIUM | Internal exception text leaked to clients. POST /tickets and PATCH /tickets/{id} return `f"Could not save/update the ticket: {exc}"`, echoing SDK/DB error strings that can expose account details. | api/tickets/__init__.py:56; api/ticket_item/__init__.py:52 | Log the exception server-side; return a generic 500 without interpolating exc.
+
+10. MEDIUM | Missing Content-Security-Policy (and no report-only) in staticwebapp.config.json globalHeaders. InnerHTML template rendering is used throughout admin.js (even if esc()-encoded today), so a future escaping slip has no CSP backstop. | frontend/staticwebapp.config.json:14-18; frontend/js/admin.js:12,26,63 | Add a strict CSP (default-src 'self') plus object-src 'none'; keep esc() on all render paths.
+
+11. MEDIUM | GitHub Actions deploy config omits the API — api_location is empty, so the Python Functions backend is not built/deployed by the SWA workflow, meaning either a stale/absent /api in production or an undocumented manual deploy step (supply-chain/deployment blind spot; no staging parity). | .github/workflows/azure-static-web-apps-gentle-mud-038b99510.yml:32 | Set api_location:"/api"; pin actions/checkout@v3 and static-web-apps-deploy@v1 to full commit SHAs; add a secrets-scan gate.
+
+12. LOW | Cross-partition listing without pagination cursor; free-tier Cosmos query returns all matching docs (limit capped at 100 but no continuation token), so large datasets are over-fetched — minor data-exposure surface amplification for findings #3/#4. | api/shared/repository.py:179-189 | Add max_item_count + continuation-token pagination.
+
+Endpoint enumeration (auth state as actually configured):
+- GET /api/health — anonymous — recon/info disclosure (#1, #5)
+- GET /api/categories — anonymous — static reference, low risk (Info)
+- GET /api/tickets (GET/POST) — anonymous — PII list / unthrottled create (#1,#3,#6)
+- GET /api/tickets/{id} — anonymous — PII read (#4)
+- PATCH|PUT /api/tickets/{id} — shared-key; OPEN by default (#2,#7)
+- /admin (admin.html) — public UI, gated only by optional key (#8)
+
+Ordered pentest checklist (run against deployed site; verify via curl):
+1. curl <SWA>/api/health — capture storage/classifier/config leak.
+2. curl <SWA>/api/tickets — confirm anonymous full ticket list + PII (expect 200, no auth header).
+3. curl "<SWA>/api/tickets?email=<victim-prefix>" — attempt targeted PII harvesting.
+4. Grab any id from step 2 → curl <SWA>/api/tickets/{id} — confirm PII detail read.
+5. curl -X PATCH <SWA>/api/tickets/{id} -H 'Content-Type: application/json' -d '{"status":"Resolved"}' with NO key — confirm admin write open (fail-open #2).
+6. Enumerate /admin.html and check response headers for CSP / X-Frame-Options (expect no CSP, #10).
+7. Fire 100+ rapid POST /api/tickets with 4,000-char descriptions — observe no rate-limit 429 and Language F0 quota burn (#6).
+8. Send malformed JSON / non-object body to POST — confirm 400 without exception echo; send a DB-error-triggering payload to probe for exc leak (#9).
+9. Brute-force x-admin-key header against PATCH with common values if #2/#5 shows the key is enforced — confirm no lockout/rate limit (#7).
+10. Check deployment parity: compare /api reachability in prod vs repo workflow api_location (gap in #11).
+
+session_id: 20260813_222712_643237

@@ -1,8 +1,8 @@
 # Azure Functions Python worker. Always required.
-azure-functions>=1.18.0
+azure-functions==2.2.0
 
 # Cosmos DB for NoSQL data plane SDK.
-azure-cosmos>=4.5.1
+azure-cosmos==4.16.3
 
 # Used for the Azure AI Language REST calls.
-requests>=2.31.0
+requests==2.34.2

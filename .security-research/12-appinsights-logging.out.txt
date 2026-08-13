@@ -1,0 +1,45 @@
+Application Insights & logging security — TicketTriage (findings grounded in source)
+
+1) High | Ticket description (PII) can reach App Insights via classifier error string
+Evidence: api/shared/classifier.py:195 — `raise ValueError(f"Custom classification job {state}: {payload.get('errors')}")`; caught at api/shared/classifier.py:234 and logged with `log.warning(..., exc)` at api/shared/classifier.py:235. The input sent to the Language service is the full `title + description` (api/shared/classifier.py:229, :94, :162). When the service returns a per-document error that quotes the offending text, `payload.get('errors')` echoes the user description and it is written verbatim to the App Insights traces table.
+Fix: log only the job status + a fixed error code, never `payload.get('errors')`; redact/truncate before any `log.warning`.
+
+2) High | log.exception ships unredacted full tracebacks to App Insights exceptions table
+Evidence: api/tickets/__init__.py:55, api/ticket_item/__init__.py:51, api/shared/repository.py:233. `log.exception` persists exceptionType + full stack with no scrubbing anywhere in the app. Cosmos/requests exception messages can embed request body fragments; once in App Insights they are retained and queryable.
+Fix: replace `log.exception(...)` with `log.error(<fixed sanitised message>)` and never interpolate `exc` from third-party SDKs; add a redaction filter (see #3).
+
+3) Medium | No PII redaction / telemetry-processor layer exists
+Evidence: whole repo — grep for opencensus/azure.monitor/telemetry returns only api/host.json:4; requirements.txt (api/requirements.txt:1-8) has no exporter or processor. The Python v2 worker's implicit opencensus exporter has no log-scrubbing equivalent to the C#/.NET TelemetryProcessor, and none is added.
+Fix: register a `logging.Filter` that drops/obfuscates email and long free-text fields on all `tickettriage.*` loggers; or set `excludedTypes`/severity so PII-carrying traces never ingest.
+
+4) Medium | Sampling excludes Request, so 100% of request telemetry is ingested
+Evidence: api/host.json:5 — `"samplingSettings": { "isEnabled": true, "excludedTypes": "Request" }`. Excluding Request removes volume control on the largest telemetry class at the free F0 tier; every request URL/query string is persisted.
+Fix: include Request in sampling (drop `excludedTypes` or remove "Request"), and rely on adaptive sampling's default throughput cap.
+
+5) Medium | Raw exception strings are echoed to callers, not just logs
+Evidence: api/tickets/__init__.py:56 `error_response(f"Could not save the ticket: {exc}", 500)` and api/ticket_item/__init__.py:52. If the exception embeds PII/description, it is disclosed to the client over the wire in addition to App Insights.
+Fix: return a generic 500 (`"Could not save the ticket."`) and log the sanitised detail server-side only.
+
+6) Low | No logLevel configured; default Information floods App Insights
+Evidence: api/host.json:3-7 — logging block sets only applicationInsights.samplingSettings, no `logLevel` override. Worker + azure-cosmos + requests SDK Info logs stream in, raising ingestion volume and PII surface.
+Fix: add `"logLevel": { "default": "Warning", "Host.Results": "Information", "Function": "Information" }` in host.json.
+
+7) Low | Cosmos connection-failure detail logged with exception string
+Evidence: api/shared/repository.py:233 `log.error("Cosmos DB unavailable, falling back to in-memory: %s", exc)`. The azure-cosmos exception string can embed endpoint/request detail; this trace goes to App Insights on every cold fallback.
+Fix: log `type(exc).__name__` plus a fixed message; keep the underlying exception out of telemetry.
+
+8) Low | Health endpoint exposes internal exception detail
+Evidence: api/health/__init__.py:32 `stats = {"error": str(exc)}` returned in the public /api/health JSON (api/health/__init__.py:34-43).
+Fix: return a generic `{"error": "unavailable"}`; log `str(exc)` server-side only.
+
+9) Low | Instrumentation not pinned and uses default ingestion/retention
+Evidence: api/host.json:4 — App Insights enabled with no explicit `APPLICATIONINSIGHTS_CONNECTION_STRING`/workspace set in host.json (grep across repo finds only host.json:4; the key is implicit function-app env). F0 default 90-day retention and no access/redaction policy is applied to telemetry containing user PII.
+Fix: pin the connection string via a Key Vault secret reference in app settings, enable Application Insights workspace + diagnostic settings to a log analytics workspace, and scope retention; document a PII-handling note in SECURITY_REVIEW.md.
+
+10) Info | No client-side telemetry — App Insights is server-side only
+Evidence: frontend/ files (index.html, js/api.js, js/submit.js, js/admin.js) contain no Application Insights/JS tracking; telemetry ingress is solely via the Functions host.
+Fix: none required — keep it server-side; if a JS tracker is ever added, ensure it does not send form field values (name/email/description) as customDimensions.
+
+Note on the premise: ticket descriptions are NOT passed as arguments to log.exception (api/tickets/__init__.py:55 logs only the fixed string "Failed to persist ticket"); the concrete PII leak vectors are the classifier error interpolation (#1) and unredacted exception strings from SDKs (#2, #7).
+
+session_id: 20260813_222712_652bff
