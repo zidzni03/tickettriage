@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Tuple
 
 from .categories import CATEGORIES, GENERAL
@@ -24,9 +25,22 @@ MAX_DESCRIPTION = 4000
 
 # Microsecond resolution matters. At second resolution a seeding script that
 # posts eighteen tickets in a second gives them all the same createdAt, and
-# "newest first" silently stops meaning anything.
+# "newest first" silently stops meaning anything. On Windows, datetime.now()
+# can return the identical microsecond on rapid successive calls, so we also
+# guarantee strictly increasing timestamps by bumping forward one microsecond
+# whenever the wall clock has not advanced.
+_timestamp_lock = threading.Lock()
+_last_timestamp: datetime | None = None
+
+
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    global _last_timestamp
+    with _timestamp_lock:
+        now = datetime.now(timezone.utc)
+        if _last_timestamp is not None and now <= _last_timestamp:
+            now = _last_timestamp + timedelta(microseconds=1)
+        _last_timestamp = now
+        return now.isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 class ValidationError(ValueError):
