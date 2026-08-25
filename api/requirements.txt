@@ -1,8 +1,15 @@
 # Azure Functions Python worker. Always required.
-azure-functions>=1.18.0
+# Pin 1.25.0 (not 2.x): the 2.x line requires Python >=3.13, but the SWA
+# platform for this app is python:3.11.
+azure-functions==1.25.0
 
 # Cosmos DB for NoSQL data plane SDK.
-azure-cosmos>=4.5.1
+azure-cosmos==4.16.3
 
 # Used for the Azure AI Language REST calls.
-requests>=2.31.0
+requests==2.34.2
+
+# Azure Key Vault secret retrieval (Service Principal auth -- see
+# api/shared/keyvault.py). Optional at runtime: no-op if KEY_VAULT_URL unset.
+azure-identity==1.19.0
+azure-keyvault-secrets==4.9.0

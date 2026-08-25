@@ -1,0 +1,9 @@
+First principles: principals are the anonymous submitter (holds their own PII, low trust), the admin (must be genuinely authenticated to read/change others' PII), and the system (Functions/Cosmos/AI). Real harms are unauthorised read/write of PII and quota/cost exhaustion. The cheapest correct move is: kill anonymous read access to tickets, replace the shared-secret "admin" with real identity, and cap anonymous writes — all of which are free-tier doable without touching the unimplemented MI/RBAC posture. Everything after that is hardening to document as risk-accepted for a capstone.
+
+What you must NOT do: build the Key Vault + managed-identity + RBAC posture (SWA Free exposes no usable MI to Functions — dead on arrival), buy Front Door/WAF for rate limiting (paid), add private endpoints (unavailable on Cosmos free), or chase HSTS/audit-tables/ISO hardening to the point of blocking the capstone's feature scope.
+
+POSITION: This is a scoping problem, not a hardening problem — block the two actual breach paths (anonymous PII read, secret-key "admin") and cap anonymous writes, then document everything free-tier can't support as accepted risk.
+ORDER: (1) H1 — gate GET /api/tickets* behind real admin auth, remove email enumeration; (2) H2+H3 — wire SWA built-in auth + roles, delete x-admin-key shared secret and the ALLOW_ANONYMOUS_ADMIN fallback; (3) H6 — make CI actually deploy api/ (else nothing above is live); (4) H5+L3 — per-IP fixed-window throttle + CAPTCHA/honeypot + classifier quota fallback + a Cost budget alert; (5) M8 — pin actions to SHAs, add permissions:block, enable Dependabot/CodeQL (minutes of work); (6) Cheap header/input redactions (M1/M2/M4/M6) only if zero scope cost, else defer.
+PROCEED: Yes — fix H1/H2/H3/H6/H5 now (cheap, free-tier, stop the real harm), document H4 and the M/L items as risk-accepted, and do NOT attempt the paid/unsupported managed-identity/private-endpoint/WAF work.
+
+session_id: 20260813_223247_31d670

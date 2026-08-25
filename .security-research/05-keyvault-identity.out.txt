@@ -1,0 +1,27 @@
+Findings (Key Vault + managed identity focus; grounded in code):
+
+1. HIGH | Documented "Key Vault managed identity" posture is entirely unimplemented — no `@Microsoft.KeyVault(...)` references, no identity provisioning, no RBAC role assignment anywhere in the repo. | Evidence: whole repo grep for `keyvault|managed identity|@Microsoft.KeyVault|SystemAssigned` returns only SECURITY_REVIEW.md:63 and README (no hits); .github/workflows/azure-static-web-apps-gentle-mud-038b99510.yml:24-28 passes only `azure_static_web_apps_api_token` and `GITHUB_TOKEN` — no KV wiring | Fix: set each secret app setting to `@Microsoft.KeyVault(SecretUri=https://<vault>.vault.azure.net/secrets/<name>/<ver>)`, enable system-assigned identity, grant `Key Vault Secrets User` role, and document it in README Deployment + a scripts/ provision step.
+
+2. HIGH | Secrets are stored as plaintext app settings, not in Key Vault | Evidence: README.md:241-244 runs `az functionapp config appsettings set` with literal `COSMOS_KEY="<key>"`, `LANGUAGE_KEY="<key>"` | Fix: replace literal values with KV references (see #1) and store the actual secrets in Key Vault only.
+
+3. HIGH | Data-plane still ships static keys, so even wiring Key Vault wouldn't achieve least-privilege | Evidence: repository.py:136 `CosmosClient(..., credential=settings.cosmos_key)`; classifier.py:87,156,186 `Ocp-Apim-Subscription-Key: settings.language_key` | Fix: use `azure.identity.DefaultAzureCredential` for Cosmos (RBAC, scope role `Cosmos DB Built-in Data Contributor` to the container) and AAD auth for AI Language (drop `LANGUAGE_KEY`). SECURITY_REVIEW.md:63 flags this exact gap.
+
+4. HIGH | `azure-identity` not a dependency, so managed-identity auth is impossible | Evidence: api/requirements.txt:1-8 lists only azure-functions, azure-cosmos, requests | Fix: add `azure-identity>=1.16` and `azure-keyvault-secrets` if the app itself resolves secrets; at minimum azure-identity for Cosmos/AI AAD auth.
+
+5. MEDIUM | `config.py` is written to read env vars but has zero validation that a KV reference resolved; a failed/missing KV lookup silently degrades to in-memory and looks "working" | Evidence: config.py:25,31 (`os.environ.get("COSMOS_KEY"/"LANGUAGE_KEY")`); repository.py:232-234 catches any exception and falls back to `InMemoryTicketRepository` | Fix: on missing COSMOS_KEY when deployment is non-local, fail loudly (log critical / raise) instead of silently switching backends; assert resolved values don't still equal an unresolved reference string.
+
+6. MEDIUM | `ADMIN_API_KEY` shared secret would be stored in KV but enforced only client-side; not least-privilege-addressable by KV | Evidence: config.py:49; SECURITY_REVIEW.md H2/H3; README.md:330 "No real authentication" | Fix: enforce auth at the platform layer (SWA `allowedRoles`), keep the key in KV as a fallback only.
+
+7. MEDIUM | `allow_anonymous_admin` defaults to `True`, so with the default config admin PATCH is wide open regardless of KV | Evidence: config.py:50-52 `_bool(..., default=True)` | Fix: default `False`; require an explicit opt-in.
+
+8. MEDIUM | Keys used are full account/F0 primary keys — no key segregation or rotation story; read-only or scoped credentials never used | Evidence: repository.py:136 (Cosmos account key = full data-plane); README.md:164,168 tables list single "Primary key" | Fix: migrate to identity-based RBAC (#3) and set a rotation/versioning policy on KV secrets.
+
+9. LOW | No repo artifact or docs let an operator prove the KV posture; SECURITY_REVIEW.md itself only acknowledges the gap in prose (L1) without a code/CI fix | Evidence: SECURITY_REVIEW.md:63 | Fix: add a `scripts/provision-kv.sh` (identity + role assignment + app-setting refs) and a deployment check that asserts no plaintext key values remain.
+
+10. LOW | CI/CD cannot validate or inject KV wiring; workflow only does `upload` of the app | Evidence: workflow lines 18-34 (checkout + single deploy step), no validation of config | Fix: add a `prepush`/CI gate asserting `api/shared/config.py` supports identity auth and that README deployment uses KV refs.
+
+11. LOW | Non-secret config (`COSMOS_ENDPOINT`, `LANGUAGE_ENDPOINT`) also reads env only — acceptable, but the distinction between "reference-resolved secret" and "plain config" is undocumented, so an operator may bypass KV for any of them | Evidence: config.py:24,30 | Fix: document which settings must be KV references; keep endpoints as plain settings.
+
+Summary of the gap: the claimed posture ("Key Vault managed identity + RBAC") exists only as a one-line admission in SECURITY_REVIEW.md:63; the code ships primary account keys as plaintext app settings, has no azure-identity, no KV references, no identity/role wiring in CI or README, and `config.py` silently degrades on a broken/missing secret.
+
+session_id: 20260813_222712_8bd9c9

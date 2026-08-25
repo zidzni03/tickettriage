@@ -1,0 +1,29 @@
+DO (implement now, free-tier-viable):
+1. Require auth to read PII: set /api/tickets* + /api/tickets/{id} behind SWA `allowedRoles` (authenticated) via staticwebapp.config.json + require_login; strip email/description from anonymous list view.
+2. Flip ALLOW_ANONYMOUS_ADMIN to False default + fail-closed require_admin (reject when key unset or wrong, not allow).
+3. Add app-level in-memory per-IP fixed-window throttle + body-size/page cap on POST /api/tickets + honeypot field; short-circuit AI call when throttled.
+4. Gate /admin page + all admin PATCH/PUT behind x-admin-key AND an authenticated SWA role (defense in depth).
+5. Deploy the API: set api_location in the workflow, add Dependabot + CodeQL, pin action SHAs, add permissions: contents=read, restrict fork-PR secret access.
+6. Harden responses: strip raw exception text from 500 bodies, add CSP + HSTS + Permissions-Policy, compare_digest for admin key, validate UUID route param, remove PUT if unused.
+
+DEFER (document now, fix later / needs owner):
+7. Move COSMOS_KEY/LANGUAGE_KEY to Key Vault + azure-identity/MI — only lands with a standalone Consumption Functions app (needs cost/sign-off); leave as documented TODO with a migration ADR.
+8. PII lifecycle: GDPR erasure endpoint, TTL/retention, consent checkbox, AI Language subprocessor residency note — scope as a follow-on capstone milestone.
+9. Audit trail with identity/IP (needs auth plumbing already landed in #1/#4).
+10. Budget/cost metric alerts + 429 fallback signalling.
+
+DON'T (skip — paid tier / not feasible on free):
+- Managed identity for Cosmos/AI (no SWA-Function MI on Free; needs Consumption app or Standard SWA).
+- Private endpoints / network isolation (unavailable on Cosmos free tier).
+- Front Door / WAF rate limiting (paid); use in-memory throttle + Turnstile instead.
+- CAPTCHA at a paid provider — use Cloudflare Turnstile (free).
+
+Recommendation: PROCEED. Fix H1–H3 + #5 first (they're the actual data-leak/cost/compliance blockers, all code-free-tier config), DEFER the MI/Key-Vault migration as a documented milestone.
+
+First commit: the staticwebapp.config.json auth gate on /api/tickets* + admin fail-closed default + the workflow api_location + action-pin/secret-restriction fixes — one atomic "close the access-control and CI gaps" commit.
+
+POSITION: Capstone should proceed because H1–H5 are closed entirely on free-tier code/config, and only the Key Vault/MI migration is genuinely blocked by the free tier.
+ORDER: 1 auth-gate PII reads, 2 fail-closed admin default, 3 in-memory throttle+body cap+honeypot, 4 gate /admin + key comparison digest, 5 deploy API + CI hardening (SHAs, Dependabot, secret-restrict), 6 response hardening (no exc echo, CSP/HSTS, UUID validate), then DEFER Key-Vault/MI migration, GDPR/TTL, audit identity, cost alerts.
+PROCEED: Yes — implement the six code/free-tier-config fixes now, since they close every critical finding at zero paid cost and the only paid-tier item (MI/Key Vault) is cleanly deferrable as a documented milestone.
+
+session_id: 20260813_223247_f0be96

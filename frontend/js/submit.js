@@ -110,6 +110,7 @@ form.addEventListener("submit", async (event) => {
     description: description.value,
     priority: document.getElementById("priority").value,
     category: categorySelect.value,
+    website: document.getElementById("website").value,
   };
   submitBtn.disabled = true;
   submitBtn.querySelector("span:first-child").textContent = "Submitting…";

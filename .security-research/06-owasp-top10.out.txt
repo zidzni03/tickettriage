@@ -1,0 +1,27 @@
+TicketTriage security review (grounded in repo at D:/Projects/Microsoft FSD/tickettriage). Note: injection is NOT listed as a finding — Cosmos SQL is parameterised (api/shared/repository.py:161-188) and all frontend output is HTML-escaped via esc() (frontend/js/api.js:41, used throughout admin.js/submit.js). Findings below:
+
+1 HIGH | A01:2021/A01:2025 Broken Access Control — IDOR on GET /api/tickets/{id}: no ownership or role check before returning any ticket. | api/ticket_item/__init__.py:26,30-31 (repo.get then public_view; require_admin only invoked for PATCH at line 34); frontend/js/submit.js:89 (trackTicket fetches by id anonymously) | Gate GET behind the ticket's owner reference or an admin role; don't return full PII to anonymous id lookups.
+
+2 HIGH | A01 Broken Access Control — full-inbox enumeration: anonymous GET /api/tickets list + email/search filters dump every ticket (name, email, description). | api/tickets/__init__.py:30-37 (no auth before list); api/shared/repository.py:171-176 (email/search CONTAINS filters); frontend/staticwebapp.config.json:7 (`/api/*` allowedRoles anonymous); frontend/js/admin.js:92-96 (loadTickets without any key) | Lock GET /api/tickets behind SWA admin role; remove or admin-restrict the email filter.
+
+3 HIGH | A05:2021 Security Misconfiguration — admin PATCH is wide open by default: ALLOW_ANONYMOUS_ADMIN defaults True and ADMIN_API_KEY is unset. | api/shared/config.py:50-52 (default=True); api/shared/http.py:63-74 (returns None=allow when no key); api/local.settings.json.sample (ALLOW_ANONYMOUS_ADMIN "true") | Default allow_anonymous_admin=False; fail closed (401) when no key configured.
+
+4 HIGH | A01/A07 — admin auth relies solely on a client-side shared secret (x-admin-key typed in browser); SWA built-in auth not wired. | api/shared/http.py:63-67; frontend/admin.html (type=password input); frontend/js/api.js:9; frontend/staticwebapp.config.json:6-7 (/admin has no allowedRoles) | Enable SWA built-in auth with an admin role; protect /admin and PATCH routes; treat x-admin-key only as local fallback.
+
+5 MEDIUM | A01/A04 Abuse & DoS — anonymous, unthrottled POST /api/tickets writes Cosmos and calls paid Azure AI Language per request. | api/tickets/__init__.py:49-58 (no rate limit); api/shared/classifier.py:83-98,152-174 (per-ticket paid calls) | Add per-IP rate limit (Functions ClientIP binding) and a CAPTCHA/honeypot on the submit form.
+
+6 MEDIUM | A04/A05 Information disclosure — raw exception text echoed to clients. | api/tickets/__init__.py:56 (`f"Could not save the ticket: {exc}"`); api/ticket_item/__init__.py:52 | Return generic 500; log exception server-side only.
+
+7 MEDIUM | A05 Security Misconfiguration — missing Content-Security-Policy and HSTS headers. | frontend/staticwebapp.config.json:16-20 (only nosniff, X-Frame-Options DENY, Referrer-Policy) | Add CSP (default-src 'self'; connect-src 'self') and Strict-Transport-Security to globalHeaders.
+
+8 MEDIUM | A01 Recon — public /api/health leaks storage backend, classifier chain, AI config status, and warns when admin is open. | api/health/__init__.py:34-43; api/health/function.json (authLevel anonymous) | Restrict health to admin/ops role or remove config flags from public response.
+
+9 MEDIUM | A05 Security Misconfiguration — CORS "*" in config sample allows any origin to call the API (incl. admin-key requests). | api/local.settings.json.sample (Host.CORS="*") | Remove CORS (SWA serves same-origin via /api proxy) or restrict to the SWA origin.
+
+10 MEDIUM | A01 Sensitive data exposure — public_view strips only Cosmos "_" system fields, returning full PII (email, name, description, statusHistory) to anonymous callers. | api/shared/models.py:175-177; api/shared/repository.py:112,189 (public_view on list) | Field-level redaction for anonymous; separate admin projection.
+
+11 LOW | A02 Cryptographic failures — non-constant-time admin-key comparison (timing side channel). | api/shared/http.py:65 (`supplied != settings.admin_api_key`) | Use hmac.compare_digest.
+
+12 LOW | A02/A05 — data-plane uses primary account keys (COSMOS_KEY, LANGUAGE_KEY) via plain env settings; "Key Vault managed identity" claim not implemented in code; deps unpinned. | api/shared/config.py:24-31; api/shared/repository.py:136; api/shared/classifier.py:87,186; api/requirements.txt (>= versions) | Use DefaultAzureCredential/managed-identity for Cosmos + AI Language; pin exact package versions.
+
+session_id: 20260813_222712_b55752

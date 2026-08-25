@@ -91,6 +91,7 @@ tickettriage/
 │   │   ├── categories.py      Category ontology and keyword scoring
 │   │   ├── classifier.py      Three-stage classification cascade
 │   │   ├── config.py          Settings from app settings / env vars
+│   │   ├── keyvault.py        Optional Key Vault secret loading (Service Principal)
 │   │   ├── models.py          Validation, ticket assembly, status changes
 │   │   ├── repository.py      Cosmos DB + in-memory storage
 │   │   └── http.py            JSON responses and the admin guard
@@ -173,11 +174,18 @@ None are required to run the app.
 | `LANGUAGE_TIMEOUT_SECONDS` | no | `6` | Give up and fall through |
 | `ADMIN_API_KEY` | recommended | – | Shared secret for `PATCH`, sent as `x-admin-key` |
 | `MAX_PAGE_SIZE` | no | `100` | Caps the `limit` query parameter |
+| `KEY_VAULT_URL` | for Key Vault | – | `https://<vault-name>.vault.azure.net/` |
+| `AZURE_TENANT_ID` | for Key Vault | – | Service Principal's tenant ID |
+| `AZURE_CLIENT_ID` | for Key Vault | – | Service Principal's application (client) ID |
+| `AZURE_CLIENT_SECRET` | for Key Vault | – | Service Principal's client secret |
 
 `GET /api/health` reports which of these are actually in effect and warns about
 anything unsafe. **If either Cosmos value is missing the app silently uses the
 in-memory store** — that is deliberate, so a bad key degrades the demo instead
-of killing it. Check `/api/health` before you present.
+of killing it. The full diagnostic payload, including `secretsSource`, only
+returns for authenticated callers (`x-admin-key` or a signed-in SWA session);
+anonymous callers get a bare `{"status": "ok"}` liveness check. Check
+`/api/health` (signed in) before you present.
 
 ---
 
@@ -214,6 +222,37 @@ Provision throughput at the **database** level and keep the total at or below
 az cognitiveservices account create -n lang-tickettriage -g $RG \
   --kind TextAnalytics --sku F0 -l $LOC --yes
 ```
+
+**Azure Key Vault.** SWA Free's managed Functions expose no usable
+system-assigned managed identity, so a Service Principal (an Azure AD App
+Registration) authenticates to Key Vault instead. This moves the Cosmos key,
+Language key and admin key into Key Vault; the Service Principal's own
+client secret is the one credential that still has to live in an app
+setting — see `docs/ADR-security-remediation.md` for the full trade-off.
+
+```bash
+az keyvault create -n kv-tickettriage -g $RG -l $LOC
+
+# Service Principal the Function app authenticates as.
+az ad sp create-for-rbac -n sp-tickettriage-kv --skip-assignment
+
+# Grant that Service Principal permission to read secrets (Key Vault access
+# policies, not RBAC, unless the vault was created with --enable-rbac-authorization).
+az keyvault set-policy -n kv-tickettriage \
+  --spn <appId-from-the-previous-command> \
+  --secret-permissions get list
+
+az keyvault secret set --vault-name kv-tickettriage -n cosmos-key --value "<cosmos-primary-key>"
+az keyvault secret set --vault-name kv-tickettriage -n language-key --value "<language-key>"
+az keyvault secret set --vault-name kv-tickettriage -n admin-api-key --value "<something-long-and-random>"
+```
+
+Set `KEY_VAULT_URL`, `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
+`AZURE_CLIENT_SECRET` (the `tenant`, `appId` and `password` from
+`az ad sp create-for-rbac`) as Static Web App application settings. Leave
+`COSMOS_KEY` / `LANGUAGE_KEY` / `ADMIN_API_KEY` unset once Key Vault is
+wired up — the values fetched from Key Vault take over automatically; the
+app settings remain a fallback if `KEY_VAULT_URL` isn't set at all.
 
 **Static Web App, Free plan.** Easiest through the portal so it wires up the
 GitHub workflow for you: *Create → Static Web App → Plan: Free → Deployment:
@@ -258,7 +297,7 @@ curl https://<your-app>.azurestaticapps.net/api/health
 ## Testing
 
 ```bash
-python -m pytest tests -q          # 91 tests
+python -m pytest tests -q          # 113 tests
 python -m pytest tests -v          # see each test name
 ```
 
@@ -268,7 +307,9 @@ python -m pytest tests -v          # see each test name
 | `test_classifier.py` | 16 | All three stages, ambiguous terms, cascade fallback (Azure calls mocked) |
 | `test_models.py` | 25 | Validation, ticket assembly, status history, timestamp precision |
 | `test_repository.py` | 14 | CRUD, filters, ordering, limits |
-| `test_api.py` | 23 | Every endpoint: status codes, JSON contract, admin auth |
+| `test_api.py` | 33 | Every endpoint: status codes, JSON contract, admin auth, anonymous vs. authenticated `/api/health` |
+| `test_security_config.py` | 8 | Static checks on the auth gate, headers, workflow pinning, dependency pinning |
+| `test_keyvault.py` | 4 | Key Vault no-op/opt-in behaviour, secret merging, partial-failure handling (Azure calls mocked) |
 
 No test touches Azure or needs credentials, so they run in CI on every push.
 
@@ -299,6 +340,7 @@ uses Static Web Apps managed functions instead.
 | Managed Functions | Included in the Free plan | Four small HTTP functions |
 | Cosmos DB | 1,000 RU/s + 25 GB, account lifetime | Free tier opted in at creation; 400 RU/s provisioned; a few hundred small documents |
 | Azure AI Language | F0, 5,000 text records/month | One call per submitted ticket; the cascade falls back to keyword rules when the quota is gone |
+| Azure Key Vault | No literal free SKU; Standard tier billed ~$0.03 per 10,000 operations | Secrets are fetched once per cold start and cached in-process for the life of that instance; at this app's scale that's a handful of operations a day, effectively free |
 | GitHub Actions | Free for public repositories | One short workflow per push |
 
 Set a **budget alert** on the subscription anyway (Cost Management → Budgets),

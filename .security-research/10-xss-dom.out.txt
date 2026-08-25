@@ -1,0 +1,23 @@
+Findings (XSS / DOM injection, TicketTriage):
+
+1 HIGH | No Content-Security-Policy anywhere (header or meta) | frontend/staticwebapp.config.json:16-20 (globalHeaders has only X-Content-Type-Options, X-Frame-Options, Referrer-Policy); no CSP `<meta>` in frontend/index.html or admin.html | Add a strict CSP in globalHeaders (default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self') so a single missed esc() cannot escalate to execution.
+
+2 HIGH | All user-controlled ticket fields are persisted unescaped server-side, so every rendered ticket depends 100% on the client esc() helper (single-point-of-failure stored XSS) | api/shared/models.py:118-121,128 (name/title/description/evidence stored raw from user POST) | Defense-in-depth: sanitize/validate on write (strip control chars, cap lengths already present) AND rely on CSP + client-side textContent/DOMPurify so raw stored HTML never executes.
+
+3 MEDIUM | Inconsistent escaping contract in setBanner: admin.js:12 interpolates `${message}` raw (caller MUST pre-escape; admin.js:87 correctly does `esc(...)`), while submit.js:33 escapes internally and submit.js:125 passes raw — two opposite contracts in the same codebase; a future caller forgetting to esc() = XSS | frontend/js/admin.js:12 vs frontend/js/submit.js:33,125 | Unify: have ONE setBanner that always `esc(message)` internally and never let callers pre-escape (remove esc() at admin.js:87 to avoid the raw-internal-vs-escaped-at-caller divergence).
+
+4 MEDIUM | innerHTML string-building used for every render; esc() is a hand-rolled regex that only neutralizes HTML text/attr contexts and gives false confidence — any new sink that forgets esc(), or any value placed in an unsupported context (URL, style value), becomes stored XSS | frontend/js/api.js:41 (esc def); sinks frontend/js/admin.js:12,53,63; frontend/js/submit.js:33,63,90 | Prefer `textContent` for plain text and add DOMPurify (or build DOM via createElement) for the structured rows/drawer; keep esc() only as a fallback for simple text/attr.
+
+5 MEDIUM | Unescaped interpolation into a style attribute: `style="width:${confidence}%"` | frontend/js/admin.js:44 (confidence from pct(ticket.classificationConfidence)) | Currently numeric-safe because pct() coerces to Number or 0, but the pattern is fragile — derive the width via a numeric clamp (Math.max(0,Math.min(100,confidence))) or set it with `el.style.width` + CSS.escape so a non-numeric value can't inject CSS.
+
+6 LOW | `class="${esc(String(ticket.priority).toLowerCase())}"` and statusClass output dropped into class tokens via esc() (HTML escaper used where a CSS identifier is expected) | frontend/js/admin.js:42-43; frontend/js/submit.js:72 | Use CSS.escape() (or validate against a fixed allowlist) for class token interpolation; esc() does not protect CSS syntax, only quotes/angle brackets.
+
+7 LOW | aria-label built from user title via esc() | frontend/js/admin.js:45 (`aria-label="Status for ${esc(ticket.title)}"`) | esc() covers the quoted-attr case so this is safe today, but migrate to element.setAttribute('aria-label', title) + textContent so no context-dependent encoding is needed.
+
+8 INFO | No script integrity (SRI) attributes on the self-hosted module scripts; no document.write/eval/new Function present (good) | frontend/index.html:158, frontend/admin.html:59 | Add `integrity`+`crossorigin` to the `<script>` tags (and to any CDN assets) so a compromised origin serving the JS cannot inject silently; keep the existing no-eval discipline.
+
+9 INFO | Defense-in-depth gap: correct use of CSS.escape(id) on read-back selector (admin.js:78) but attribute written with esc() and ID is a UUID — context mismatch is latent, not exploitable | frontend/js/admin.js:35-45 (write via esc) vs admin.js:78-79 (read via CSS.escape) | Note for future: pick one encoding per attribute (CSS.escape for the selector attribute) so id values never rely on HTML-escaping to be query-safe.
+
+Note: no currently-exploitable direct unescaped sink exists — esc() covers text + quoted-attr correctly. The material risk is architectural: no CSP, raw server-side storage, and a context-blind hand-rolled escaper with two divergent setBanner contracts.
+
+session_id: 20260813_222712_7f0a00

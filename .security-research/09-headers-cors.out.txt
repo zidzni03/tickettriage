@@ -1,0 +1,34 @@
+Findings (grounded in repo):
+
+1 | HIGH | No Content-Security-Policy anywhere → no defense-in-depth against XSS. | frontend/staticwebapp.config.json:16-20 (only 3 headers). | Add CSP to globalHeaders: `"Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"`. Note SWA proxies managed-API responses through the same layer, so API JSON responses inherit these headers too. Drop `'unsafe-inline'` by moving the inline style at frontend/index.html:42 into css/styles.css (grep: frontend/index.html:42 has `style="width:94%"`).
+
+2 | HIGH | No HSTS header despite HTTPS-only SWA (served via Azure Front Door). | frontend/staticwebapp.config.json:16-20 (omitted). | Add `"Strict-Transport-Security": "max-age=31536000; includeSubDomains"` to globalHeaders. HSTS is honored on the HTTPS site; enables browser preload hardening against downgrade/strip.
+
+3 | HIGH | CORS wildcard `"CORS": "*"` configured on the Functions app. | api/local.settings.json.sample:26. | Managed-function /api is same-origin (frontend/js/api.js:2 `const API_BASE = "/api"`), so CORS is never needed for the browser path. Remove/blank it; wildcard CORS on the API origin is an open cross-origin write surface.
+
+4 | HIGH | Workflow `api_location: ""` so the managed API is NOT deployed → /api 404s in prod, breaking the same-origin assumption that makes CORS-free proxying valid. | .github/workflows/azure-static-web-apps-gentle-mud-038b99510.yml:32 (comment even says "MUST point to your Python Azure Functions folder"). | Set `api_location: "api"`. README (README.md:218-221, 299) already specifies Api location `api`/Managed Functions — the workflow contradicts it.
+
+5 | MEDIUM | No Permissions-Policy (or Feature-Policy) header to gate high-value browser features. | frontend/staticwebapp.config.json:16-20 (omitted). | Add `"Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()"` to globalHeaders.
+
+6 | MEDIUM | Header enforcement is split-brain: staticwebapp.config.json sets browser headers, but there is no COOP/COEP (cross-origin isolation) and no X-Content-Type-Options on the API if it ever becomes standalone — http.py returns its own headers and omits security headers. | frontend/staticwebapp.config.json:16-20; api/shared/http.py:10-13 (JSON_HEADERS only sets Content-Type + Cache-Control). | Keep security headers in one authoritative place. For SWA managed functions, rely on globalHeaders (they wrap API responses); for a standalone Functions app, set the same header block in the Functions app (Host-level response header middleware or middleware in http.py json_response) since staticwebapp.config.json only controls the SWA layer.
+
+7 | MEDIUM | CORS guidance absent/incorrect for the standalone-Functions case: Host.CORS in local.settings.json.sample is not how prod CORS is set, and staticwebapp.config.json cannot set CORS for a separate API origin. | api/local.settings.json.sample:26; frontend/staticwebapp.config.json:5-7 (only routing). | If the API ever runs on its own origin (e.g. functionapp.azurewebsites.net), set CORS in the Functions App Settings (portal CORS blade / `az functionapp cors`) to exactly `https://<app>.azurestaticapps.net` (and any env-preview origin), allow `OPTIONS` preflight, and keep `Access-Control-Allow-Credentials` off (auth uses the `x-admin-key`/`x-ms-client-principal` header, not cookies — api/shared/http.py:63-73).
+
+8 | MEDIUM | X-Frame-Options DENY present but if CSP is added, clickjacking protection is duplicated/partial: CSP `frame-ancestors` is the modern control and XFO is ignored by browsers when CSP frame-ancestors is present; conversely CSP alone is ignored in old browsers. | frontend/staticwebapp.config.json:18. | Set both: keep `"X-Frame-Options": "DENY"` AND `frame-ancestors 'none'` in the CSP (already in finding 1's block). They are complementary across browser generations.
+
+9 | LOW | API responses already send `Cache-Control: no-store` (good), but static HTML/CSS/JS have no explicit caching policy and the 404 override rewrites to index.html with 200, which can cache the SPA shell into the auth/admin boundary. | api/shared/http.py:12; frontend/staticwebapp.config.json:13-15. | Add a caching policy: `Cache-Control: no-cache` on /index.html + /admin.html, immutable long-cache on /css/* and /js/* (SWA free tier has no built-in cache config — use `responseOverrides`/headers or a CDN/Front Door rule if strictness is needed).
+
+10 | LOW | `ALLOW_ANONYMOUS_ADMIN` defaults to true, and admin auth is a shared `ADMIN_API_KEY` header with no per-IP throttle — CORS correctness alone can't protect the admin surface. | api/shared/config.py:50-52; api/shared/http.py:63-73. | Default `ALLOW_ANONYMOUS_ADMIN` to false; require SWA built-in auth (`x-ms-client-principal`, http.py:70) and enforce `allowedRoles` on `/api/tickets/*` (currently `/api/*` is anonymous — staticwebapp.config.json:7). Rate-limit the admin-key path.
+
+Recommended exact header block to merge into frontend/staticwebapp.config.json globalHeaders (lines 16-20):
+```
+"X-Content-Type-Options": "nosniff",
+"X-Frame-Options": "DENY",
+"Referrer-Policy": "strict-origin-when-cross-origin",
+"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+"Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+"Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()"
+```
+CORS guidance summary: for SWA managed functions use the same-origin `/api` proxy and NO CORS (delete Host.CORS `*`); for a standalone Functions app set CORS at the Functions-app level to the exact SWA origin, allow OPTIONS preflight, keep credentials off — do not try to set CORS in staticwebapp.config.json, and never ship a wildcard.
+
+session_id: 20260813_222712_bd7504

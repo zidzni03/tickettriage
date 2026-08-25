@@ -1,0 +1,29 @@
+Findings (note: repo uses Python v1 folder model — `function.json` + `__init__.py`, not v2 `function_app.py`):
+
+High | Admin PATCH/PUT is unauthenticated by default. All four function.json set `authLevel: "anonymous"` (api/ticket_item/function.json:7, api/tickets/function.json:8); frontend/staticwebapp.config.json:7 pins `/api/*` to `allowedRoles: ["anonymous"]`; config.py:50-52 defaults `ALLOW_ANONYMOUS_ADMIN` to True; and http.py:63-74 `require_admin` returns `None` (open) whenever `ADMIN_API_KEY` is unset and anonymous is allowed. Fix: set `ALLOW_ANONYMOUS_ADMIN=false` + a real `ADMIN_API_KEY`, and switch `x-ms-client-principal`/SWA `allowedRoles` to `authenticated` for the PATCH route; default the flag to False.
+
+High | Raw exception text is reflected to clients in 500 bodies: api/tickets/__init__.py:56 `f"Could not save the ticket: {exc}"`, api/ticket_item/__init__.py:52 `f"Could not update the ticket: {exc}"`, api/health/__init__.py:32 `{"error": str(exc)}`. This leaks internal Cosmos SDK strings, endpoints, and stack details. Fix: log `exc` server-side (`log.exception`) and return a static 500 message; never interpolate `exc`.
+
+High | No rate limiting / throttling configured on the Consumption (free) tier. api/host.json has only logging/extensionBundle — no `"extensions": { "http": { "maxConcurrentRequests", "maxOutstandingRequests" } }`. Free tier gives no built-in per-function throttle, so POST /api/tickets is a free DoS/abuse vector. Fix: add host.json http extensions limits and/or SWA rate-limiting rules in staticwebapp.config.json.
+
+Medium | Unbounded request body before validation. `read_json` (api/shared/http.py:36-44) calls `req.get_json()` with no size cap; field-length checks (models.py:62-90) run only after the full body is parsed. Fix: enforce a content-length/byte cap (e.g. 32KB) before `get_json`.
+
+Medium | PII disclosed on unauthenticated GET by id. api/ticket_item/__init__.py:30-31 returns `public_view(ticket)` for any `{id}` without auth, and `public_view` (models.py:175-177) only strips Cosmos `_` fields — name, email, description are returned. Fix: require auth for ticket reads or redact PII in `public_view`.
+
+Medium | GET query filters are unbounded and hit cross-partition CONTAINS. api/tickets/__init__.py:31-36 passes raw `email`/`q` to repo.list → repository.py:171-176 builds `CONTAINS(LOWER(c.email), @email)` under `enable_cross_partition_query=True` (repository.py:187) — an attacker can send long/abusive substrings to burn RU on every partition. Fix: cap param lengths and reject substrings below a minimum length.
+
+Medium | Route param `id` is trusted as a Cosmos key. api/ticket_item/__init__.py:22-28 takes `req.route_params["id"]` and passes it straight to `read_item(item=ticket_id, partition_key=ticket_id)` (repository.py:151) with only an empty-check. No UUID/format validation. Fix: validate `id` matches the `^[0-9a-f-]{36}$` UUID shape before lookup.
+
+Medium | Admin key compared non-constant-time. api/shared/http.py:65 `if supplied != settings.admin_api_key` — a string `!=` is timing-vulnerable. Fix: `secrets.compare_digest(supplied, settings.admin_api_key)`.
+
+Medium | GET `/api/tickets` allows an attacker to set `limit` arbitrarily high only to clamp it (api/tickets/__init__.py:25-28), but `int()` on a huge string is cheap; combined with unbounded filters this amplifies the query cost above. Fix: reject `limit` outside [1, max_page_size] with 400 rather than clamping.
+
+Low | Health endpoint leaks environment/architecture info. api/health/__init__.py:34-43 exposes storage backend, classifier chain, and feature-flag state to anonymous callers. Fix: gate `/api/health` behind auth or strip configuration detail from the public response.
+
+Low | `PUT` is enabled on ticket_item (api/ticket_item/function.json:7) though the code treats it identically to PATCH — expands the anonymous surface. Fix: restrict methods to `["get","patch"]`.
+
+Low | CORS wide-open in dev config and unrestricted in production. api/local.settings.json.sample Host.CORS `"*"`; SWA config has no `cors` block. Fix: pin an explicit origin allowlist in staticwebapp.config.json.
+
+Low | No CSP in SWA globalHeaders (frontend/staticwebapp.config.json:16-20 sets nosniff/DENY/Referrer-Policy but no `Content-Security-Policy`). Fix: add a CSP default-src policy.
+
+session_id: 20260813_222712_d37233

@@ -20,7 +20,12 @@
 
     "ADMIN_API_KEY": "",
     "ALLOW_ANONYMOUS_ADMIN": "true",
-    "MAX_PAGE_SIZE": "100"
+    "MAX_PAGE_SIZE": "100",
+
+    "KEY_VAULT_URL": "",
+    "AZURE_TENANT_ID": "",
+    "AZURE_CLIENT_ID": "",
+    "AZURE_CLIENT_SECRET": ""
   },
   "Host": {
     "CORS": "*"

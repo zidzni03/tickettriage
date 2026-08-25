@@ -1,0 +1,40 @@
+EXPANSIONIST POSITION
+
+The rehost to a standalone Consumption Functions app is the keystone — it alone unlocks managed identity, which collapses H4 and lets Key Vault references replace plaintext keys. Do that decision first, then everything cascades. Full backlog below, phased by free-tier feasibility.
+
+BACKLOG (complete)
+
+Phase 1 — CRITICAL ACCESS CONTROL (no infra change needed; grade-critical)
+ 1. H1: require auth for GET /api/tickets + /{id}; kill the email enumeration oracle (drop the query param, or make it require a role). Scope PII to authenticated users.
+ 2. H2/H3: default ALLOW_ANONYMOUS_ADMIN=False; wire SWA auth + roles; protect /admin and all writes behind roles. Remove client-held x-admin-key.
+ 3. H6: fix api_location in the workflow so the API actually deploys. (README is a lie today.)
+ 4. H5: in-memory per-IP fixed-window throttle + body-size cap + honeypot field on POST /api/tickets; quota-aware classifier fallback switch so AI Language can't be burned.
+
+Phase 2 — REHOST + IDENTITY (the architecture fix)
+ 5. Standalone Consumption Functions app (managed identity available) — migrate Functions out of SWA.
+ 6. H4: Cosmos via system-assigned identity + RBAC; AI Language key moved to Key Vault reference fetched server-side; drop COSMOS_KEY/LANGUAGE_KEY plaintext settings. Add azure-identity dependency.
+ 7. H3 follow-through: native AAD identity on the rehosted API; audit actor = real user.
+
+Phase 3 — COMPLIANCE (GDPR)
+ 8. L1: consent checkbox, retention/TTL on Cosmos, delete/erasure endpoint (role-gated), PII minimisation before AI Language call, document subprocessor + residency.
+ 9. L2: audit trail with real identity + IP, not hardcoded "admin".
+
+Phase 4 — HARDENING + SUPPLY CHAIN
+ 10. M2: CSP + HSTS + Permissions-Policy. M1: explicit CORS allow-list.
+ 11. M3/M4: strip /api/health details, sanitize 500 bodies. M5: compare_digest. M6: UUID validation, disable PUT, cap query substrings. M7: redact PII in logs/telemetry, drop sampling.
+ 12. M8: pin actions to SHAs, permissions: block, restrict deploy to main (not fork PRs), pin deps, enable Dependabot + CodeQL + secret scanning.
+ 13. L3: Azure Cost Management budget + metric alerts (free). CAPTCHA (Turnstile/reCAPTCHA) if needed post-throttle.
+
+MUST NOT (free-tier hard constraints)
+ - Do NOT rely on managed identity while the API lives inside SWA Functions — it won't expose it; rehost first.
+ - Do NOT add private endpoints / network isolation — Cosmos free tier doesn't offer them; don't pretend otherwise.
+ - Do NOT buy Front Door/WAF for rate limiting — use the in-app throttle; it's the free-tier-viable path.
+ - Do NOT leave primary account keys in plaintext settings as the permanent posture.
+
+PROCEED? Yes — but only Phase 1 now; it's mandatory, free-tier-safe, and is what the grade hangs on.
+
+POSITION: Secure the access-control + deploy-critical defects (Phase 1) unconditionally now, treat the managed-identity rehost as the deciding architectural call, and let GDPR/supply-chain work ride the backlog for a capstone.
+ORDER: 1. Auth+roles on all reads/writes, kill enumeration, ALLOW_ANONYMOUS_ADMIN=False  2. Fix CI deploy (api_location)  3. Rate-limit+body-cap+honeypot+quota switch  4. Rehost to Consumption Functions for managed identity  5. Key Vault references + drop plaintext keys  6. GDPR consent/TTL/erasure/redaction  7. CSP/HSTS/CORS/500-sanitize/compare_digest/UUID caps  8. Supply-chain pinning+Dependabot+CodeQL+secret-scan  9. Budget alerts (+CAPTCHA if needed)
+PROCEED: Yes for Phase 1 only — it is required and free-tier-viable; Phases 2-4 are the right backlog but a capstone should not attempt all of them now.
+
+session_id: 20260813_223247_07c5fb

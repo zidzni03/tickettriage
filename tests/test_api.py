@@ -17,8 +17,10 @@ from shared.repository import get_repository
 
 @pytest.fixture(autouse=True)
 def fresh_store(clean_env):
-    """Every test starts against an empty in-memory repository."""
+    """Every test starts against an empty in-memory repository + fresh rate limiter."""
     get_repository(clean_env, refresh=True)
+    from shared.http import get_rate_limiter
+    get_rate_limiter()._hits.clear()
     return clean_env
 
 
@@ -35,6 +37,13 @@ def request(method, url, body=None, params=None, route_params=None, headers=None
 
 def body_of(response):
     return json.loads(response.get_body().decode("utf-8"))
+
+
+def with_admin(monkeypatch):
+    """Enable the admin key and return a header that satisfies require_admin."""
+    monkeypatch.setenv("ADMIN_API_KEY", "s3cret")
+    get_settings(refresh=True)
+    return {"x-admin-key": "s3cret"}
 
 
 VALID = {
@@ -163,50 +172,51 @@ def test_get_unknown_ticket_is_404():
     assert response.status_code == 404
 
 
-def test_patch_updates_status_and_records_history():
+def test_patch_updates_status_and_records_history(monkeypatch):
     import ticket_item
     created = body_of(create())
     response = ticket_item.main(request(
         "PATCH", "/api/tickets/x", body={"status": "In Progress", "note": "Network team notified"},
-        route_params={"id": created["id"]}))
+        route_params={"id": created["id"]}, headers=with_admin(monkeypatch)))
     assert response.status_code == 200
     updated = body_of(response)
     assert updated["status"] == "In Progress"
     assert updated["statusHistory"][-1]["note"] == "Network team notified"
 
 
-def test_patch_can_recategorise():
+def test_patch_can_recategorise(monkeypatch):
     import ticket_item
     created = body_of(create())
     updated = body_of(ticket_item.main(request(
         "PATCH", "/api/tickets/x", body={"category": "Facilities"},
-        route_params={"id": created["id"]})))
+        route_params={"id": created["id"]}, headers=with_admin(monkeypatch))))
     assert updated["category"] == "Facilities"
     assert updated["categorySource"] == "admin"
 
 
-def test_patch_rejects_an_unknown_status():
+def test_patch_rejects_an_unknown_status(monkeypatch):
     import ticket_item
     created = body_of(create())
     response = ticket_item.main(request(
         "PATCH", "/api/tickets/x", body={"status": "Finished"},
-        route_params={"id": created["id"]}))
+        route_params={"id": created["id"]}, headers=with_admin(monkeypatch)))
     assert response.status_code == 400
 
 
-def test_patch_with_an_empty_body_is_rejected():
+def test_patch_with_an_empty_body_is_rejected(monkeypatch):
     import ticket_item
     created = body_of(create())
     response = ticket_item.main(request(
-        "PATCH", "/api/tickets/x", body={}, route_params={"id": created["id"]}))
+        "PATCH", "/api/tickets/x", body={}, route_params={"id": created["id"]},
+        headers=with_admin(monkeypatch)))
     assert response.status_code == 400
 
 
-def test_the_update_actually_persists():
+def test_the_update_actually_persists(monkeypatch):
     import ticket_item
     created = body_of(create())
     ticket_item.main(request("PATCH", "/api/tickets/x", body={"status": "Resolved"},
-                             route_params={"id": created["id"]}))
+                             route_params={"id": created["id"]}, headers=with_admin(monkeypatch)))
     reread = body_of(ticket_item.main(
         request("GET", "/api/tickets/x", route_params={"id": created["id"]})))
     assert reread["status"] == "Resolved"
@@ -247,6 +257,108 @@ def test_reading_a_ticket_never_requires_the_admin_key(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Security hardening (Round 1)
+# ---------------------------------------------------------------------------
+
+def test_patch_is_rejected_without_an_admin_key_when_none_configured():
+    """Fail-closed: with no ADMIN_API_KEY and anonymous admin off, PATCH is 401."""
+    import ticket_item
+    created = body_of(create())
+    response = ticket_item.main(request(
+        "PATCH", "/api/tickets/x", body={"status": "Resolved"},
+        route_params={"id": created["id"]}))
+    assert response.status_code == 401
+
+
+def test_list_strips_pii_from_anonymous_response():
+    """Anonymous list must not leak email / description / name."""
+    import tickets
+    create(dict(VALID, title="Wi-Fi", description="PII description here",
+                name="Aiman", email="aiman@example.com"))
+    payload = body_of(tickets.main(request("GET", "/api/tickets")))
+    assert payload["count"] == 1
+    item = payload["items"][0]
+    assert "email" not in item
+    assert "description" not in item
+    assert "name" not in item
+    # Non-PII fields survive.
+    assert item["title"] == "Wi-Fi"
+
+
+def test_list_drops_the_email_filter_oracle():
+    """The email enumeration filter must not be accepted from public callers."""
+    import tickets
+    create()
+    response = tickets.main(request("GET", "/api/tickets", params={"email": "a@example.com"}))
+    assert response.status_code == 200
+    payload = body_of(response)
+    # No email-based filtering is applied; the full list comes back redacted.
+    assert payload["count"] == 1
+
+def test_list_shows_pii_to_authenticated_admin(monkeypatch):
+    """Authenticated (admin) callers keep name/email/description in the list."""
+    import tickets
+    create(dict(VALID, title="Wi-Fi", description="PII description here"))
+    payload = body_of(tickets.main(
+        request("GET", "/api/tickets", headers=with_admin(monkeypatch))))
+    assert payload["count"] == 1
+    item = payload["items"][0]
+    assert item["email"] == "aiman@example.com"
+    assert item["name"] == "Aiman Rahman"
+    assert "description" in item
+
+
+def test_list_honours_email_filter_for_authenticated_admin(monkeypatch):
+    """The email filter is admin-only: it works for authenticated callers."""
+    import tickets
+    create(dict(VALID, email="one@example.com"))
+    create(dict(VALID, email="two@example.com"))
+    payload = body_of(tickets.main(request(
+        "GET", "/api/tickets", params={"email": "one@example.com"},
+        headers=with_admin(monkeypatch))))
+    assert payload["count"] == 1
+    assert payload["items"][0]["email"] == "one@example.com"
+
+
+def test_post_is_rate_limited_per_ip():
+    import tickets
+    from shared.http import get_rate_limiter
+    # Reset the limiter so this test is deterministic.
+    get_rate_limiter().reset()
+    # Default limit is 20/60s; hammer past it.
+    statuses = []
+    for _ in range(25):
+        r = tickets.main(request("POST", "/api/tickets", body=dict(VALID)))
+        statuses.append(r.status_code)
+    assert statuses[-1] == 429
+    assert 429 in statuses
+
+
+def test_post_rejects_a_honeypot_field():
+    import tickets
+    body = dict(VALID)
+    body["website"] = "http://spam.example"  # hidden honeypot field
+    response = tickets.main(request("POST", "/api/tickets", body=body))
+    assert response.status_code == 400
+    # Nothing persisted.
+    assert body_of(tickets.main(request("GET", "/api/tickets")))["count"] == 0
+
+
+def test_post_rejects_an_oversized_body():
+    import tickets
+    body = dict(VALID)
+    body["description"] = "x" * 70000  # over the 64 KB cap
+    response = tickets.main(request("POST", "/api/tickets", body=body))
+    assert response.status_code == 400
+
+
+def test_get_ticket_rejects_non_uuid_id():
+    import ticket_item
+    response = ticket_item.main(request("GET", "/api/tickets/x", route_params={"id": "not-a-uuid"}))
+    assert response.status_code == 404
+
+
+# ---------------------------------------------------------------------------
 # Reference and health endpoints
 # ---------------------------------------------------------------------------
 
@@ -260,19 +372,37 @@ def test_categories_endpoint_matches_the_brief():
     assert payload["statuses"] == ["New", "Categorised", "In Progress", "Resolved"]
 
 
-def test_health_reports_the_active_backends_and_warnings():
+def test_health_hides_diagnostics_from_anonymous_callers():
     import health
     payload = body_of(health.main(request("GET", "/api/health")))
+    assert payload["status"] == "ok"
+    assert "time" in payload
+    # No recon surface for anonymous callers (M4): storage mode, classifier
+    # chain, AI config status, secrets origin, stats and warnings all stay
+    # admin-only.
+    for field in ("storage", "classifierChain", "languageConfigured",
+                  "customModelConfigured", "secretsSource", "stats", "warnings"):
+        assert field not in payload
+
+
+def test_health_reports_the_active_backends_and_warnings(monkeypatch):
+    import health
+    headers = with_admin(monkeypatch)
+    payload = body_of(health.main(request("GET", "/api/health", headers=headers)))
     assert payload["status"] == "ok"
     assert payload["storage"] == "in-memory"
     assert payload["classifierChain"] == ["keyword-rules"]
     assert payload["languageConfigured"] is False
+    assert payload["secretsSource"] == "app-settings"
     assert any("in-memory" in w for w in payload["warnings"])
-    assert any("Admin endpoints are unauthenticated" in w for w in payload["warnings"])
+    # Fail-closed by default: no "admin unauthenticated" warning unless anonymous
+    # admin is explicitly enabled.
+    assert not any("Admin endpoints are unauthenticated" in w for w in payload["warnings"])
 
 
-def test_health_counts_tickets():
+def test_health_counts_tickets(monkeypatch):
     import health
+    headers = with_admin(monkeypatch)
     create()
-    payload = body_of(health.main(request("GET", "/api/health")))
+    payload = body_of(health.main(request("GET", "/api/health", headers=headers)))
     assert payload["stats"]["total"] == 1

@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass, field
 from typing import List
 
+from .keyvault import apply_key_vault_overrides
+
 
 def _clean(value: str | None) -> str:
     return (value or "").strip()
@@ -47,10 +49,25 @@ class Settings:
         default_factory=lambda: float(_clean(os.environ.get("LANGUAGE_TIMEOUT_SECONDS")) or "6")
     )
     admin_api_key: str = field(default_factory=lambda: _clean(os.environ.get("ADMIN_API_KEY")))
+    # Fail closed by default: admin endpoints require either a configured
+    # ADMIN_API_KEY or an authenticated SWA principal. Anonymous admin is opt-in
+    # for local demos only (Council verdict H2).
     allow_anonymous_admin: bool = field(
-        default_factory=lambda: _bool(os.environ.get("ALLOW_ANONYMOUS_ADMIN"), default=True)
+        default_factory=lambda: _bool(os.environ.get("ALLOW_ANONYMOUS_ADMIN"), default=False)
     )
     max_page_size: int = field(default_factory=lambda: int(_clean(os.environ.get("MAX_PAGE_SIZE")) or "100"))
+    # ---- Rate limiting (free-tier in-app throttle, single instance) ------
+    max_body_bytes: int = field(default_factory=lambda: int(_clean(os.environ.get("MAX_BODY_BYTES")) or "65536"))
+    rate_limit_per_ip: int = field(default_factory=lambda: int(_clean(os.environ.get("RATE_LIMIT_PER_IP")) or "20"))
+    rate_limit_window_seconds: int = field(default_factory=lambda: int(_clean(os.environ.get("RATE_LIMIT_WINDOW_SECONDS")) or "60"))
+    # Honeypot: a field attackers tend to fill; its presence rejects the request.
+    honeypot_field: str = field(default_factory=lambda: _clean(os.environ.get("HONEYPOT_FIELD")) or "website")
+    max_query_len: int = field(default_factory=lambda: int(_clean(os.environ.get("MAX_QUERY_LEN")) or "100"))
+
+    # ---- Secrets origin (set by get_settings(), not read from env directly) --
+    # "key-vault" when at least one of cosmos_key/language_key/admin_api_key was
+    # resolved from Azure Key Vault rather than an app setting.
+    secrets_source: str = "app-settings"
 
     # ---- Derived -------------------------------------------------------
     @property
@@ -85,5 +102,8 @@ def get_settings(refresh: bool = False) -> Settings:
     """Cached settings accessor. Pass refresh=True in tests."""
     global _settings
     if _settings is None or refresh:
+        from_key_vault = apply_key_vault_overrides(refresh=refresh)
         _settings = Settings()
+        if from_key_vault:
+            _settings.secrets_source = "key-vault"
     return _settings
