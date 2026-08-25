@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass, field
 from typing import List
 
+from .keyvault import apply_key_vault_overrides
+
 
 def _clean(value: str | None) -> str:
     return (value or "").strip()
@@ -62,6 +64,11 @@ class Settings:
     honeypot_field: str = field(default_factory=lambda: _clean(os.environ.get("HONEYPOT_FIELD")) or "website")
     max_query_len: int = field(default_factory=lambda: int(_clean(os.environ.get("MAX_QUERY_LEN")) or "100"))
 
+    # ---- Secrets origin (set by get_settings(), not read from env directly) --
+    # "key-vault" when at least one of cosmos_key/language_key/admin_api_key was
+    # resolved from Azure Key Vault rather than an app setting.
+    secrets_source: str = "app-settings"
+
     # ---- Derived -------------------------------------------------------
     @property
     def cosmos_configured(self) -> bool:
@@ -95,5 +102,8 @@ def get_settings(refresh: bool = False) -> Settings:
     """Cached settings accessor. Pass refresh=True in tests."""
     global _settings
     if _settings is None or refresh:
+        from_key_vault = apply_key_vault_overrides(refresh=refresh)
         _settings = Settings()
+        if from_key_vault:
+            _settings.secrets_source = "key-vault"
     return _settings

@@ -8,3 +8,8 @@ azure-cosmos==4.16.3
 
 # Used for the Azure AI Language REST calls.
 requests==2.34.2
+
+# Azure Key Vault secret retrieval (Service Principal auth -- see
+# api/shared/keyvault.py). Optional at runtime: no-op if KEY_VAULT_URL unset.
+azure-identity==1.19.0
+azure-keyvault-secrets==4.9.0

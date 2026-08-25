@@ -372,21 +372,37 @@ def test_categories_endpoint_matches_the_brief():
     assert payload["statuses"] == ["New", "Categorised", "In Progress", "Resolved"]
 
 
-def test_health_reports_the_active_backends_and_warnings():
+def test_health_hides_diagnostics_from_anonymous_callers():
     import health
     payload = body_of(health.main(request("GET", "/api/health")))
+    assert payload["status"] == "ok"
+    assert "time" in payload
+    # No recon surface for anonymous callers (M4): storage mode, classifier
+    # chain, AI config status, secrets origin, stats and warnings all stay
+    # admin-only.
+    for field in ("storage", "classifierChain", "languageConfigured",
+                  "customModelConfigured", "secretsSource", "stats", "warnings"):
+        assert field not in payload
+
+
+def test_health_reports_the_active_backends_and_warnings(monkeypatch):
+    import health
+    headers = with_admin(monkeypatch)
+    payload = body_of(health.main(request("GET", "/api/health", headers=headers)))
     assert payload["status"] == "ok"
     assert payload["storage"] == "in-memory"
     assert payload["classifierChain"] == ["keyword-rules"]
     assert payload["languageConfigured"] is False
+    assert payload["secretsSource"] == "app-settings"
     assert any("in-memory" in w for w in payload["warnings"])
     # Fail-closed by default: no "admin unauthenticated" warning unless anonymous
     # admin is explicitly enabled.
     assert not any("Admin endpoints are unauthenticated" in w for w in payload["warnings"])
 
 
-def test_health_counts_tickets():
+def test_health_counts_tickets(monkeypatch):
     import health
+    headers = with_admin(monkeypatch)
     create()
-    payload = body_of(health.main(request("GET", "/api/health")))
+    payload = body_of(health.main(request("GET", "/api/health", headers=headers)))
     assert payload["stats"]["total"] == 1
